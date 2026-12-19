@@ -121,6 +121,8 @@ args.add_argument('--parity', default='avv', choices=('off', 'avv', 'all'),
                   help='let A V v (avv, the default) or A V v W w M (all) change width by a pixel for an apex one stroke wide; off keeps every width')
 args.add_argument('--no-redraw', action='store_true', help='skip the fixed-step redraw of the diagonal letters')
 args.add_argument('--no-bars', action='store_true', help="leave the bars at the source's own thickness")
+args.add_argument('--erosion', default='runs', choices=('runs', 'pen'),
+                  help="how strokes thicker than one pixel are eroded: 'runs' is thin() below, 'pen' is the trial in experiments/bold-drawing/pen.py")
 opt = args.parse_args()
 SRC = dict(SOURCES[opt.source])
 SRC['axes'] = dict(SRC['axes'])
@@ -571,6 +573,13 @@ def thin(rows, cover, k=1, h=1, limit=0.95, orbit=None):
                     continue
                 changed = True
     return [''.join('#' if v else '.' for v in r) for r in ink]
+
+
+if opt.erosion == 'pen':
+    # A trial, see docs/research/2026-12-19-bold-drawing.md. One-pixel strokes still go through thin().
+    sys.path.insert(0, os.path.join(HERE, '..', 'experiments', 'bold-drawing'))
+    import pen as _pen
+    thin = _pen.make(thin, pieces)
 
 
 def bitmap_rows_of_H(path, grid):
