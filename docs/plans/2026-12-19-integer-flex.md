@@ -8,7 +8,7 @@ Two families made with the Integer pipeline from a second source typeface, Robot
 
 | Family | Source setting | Grids | Weights | woff2 | ttf |
 | --- | --- | --- | --- | --- | --- |
-| Integer Flex | `wdth` 100, `opsz` 8 to 32 by grid | 7 to 26 | Regular, Medium, Bold | 561,292 bytes | 2,867,472 bytes |
+| Integer Flex | `wdth` 100, `opsz` 8 to 32 by grid | 7 to 26 | Regular, Medium, Bold | 561,472 bytes | 2,867,472 bytes |
 | Integer Flex Compact | `wdth` 38, `opsz` 30 | 7 to 26 | Regular, Medium, Bold | 459,808 bytes | 2,630,196 bytes |
 
 The files are `build/flex/IntegerFlex-VF.woff2` and `build/flex-compact/IntegerFlexCompact-VF.woff2`. `build/` is not committed, as for Integer Sans. The README has the commands.
