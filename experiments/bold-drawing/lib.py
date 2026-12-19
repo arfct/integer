@@ -151,6 +151,9 @@ def eroded(inst, ch, thin=None):
     derivation): (hinted rows, eroded rows). `thin` replaces the importer's."""
     thin = thin or imp['thin']
     rows, cover, left, top, adv = hinted(inst, ch)
+    if hasattr(thin, 'points'):
+        import outliers
+        thin.points = outliers.points_of(inst, ch, sys.modules[__name__])[1]
     lr, tb = mirrors_of(inst, ch)
     first = rows
     if lr or tb:

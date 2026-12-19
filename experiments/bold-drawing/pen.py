@@ -23,6 +23,7 @@ from a fitting position and from no position on the line. Nothing is added to
 the hinted render. If the result has a different number of pieces than the
 hinted render, the importer's thin() is used for that glyph instead.
 """
+import outliers
 
 
 def fit(ink, k, h):
@@ -57,8 +58,13 @@ def stages(rows, cover, k, h, base, limit=0.95):
     return text(pos), line, text(out)
 
 
-def make(base, pieces):
-    """thin(rows, cover, k, h, limit, orbit) with the importer's signature."""
+def make(base, pieces, fix=False):
+    """thin(rows, cover, k, h, limit, orbit) with the importer's signature.
+
+    With fix, single pixels that stick out where the outline has no point are
+    removed from the result (outliers.clean). The caller sets thin.points to
+    the corners of the glyph's hinted outline, in the bitmap's coordinates,
+    before each call; with thin.points None nothing is removed."""
     def thin(rows, cover, k=1, h=1, limit=0.95, orbit=None):
         if k == 1 and h == 1:
             return base(rows, cover, k=k, h=h, limit=limit, orbit=orbit)
@@ -75,7 +81,13 @@ def make(base, pieces):
             out = [''.join('#' if v else '.' for v in r) for r in grid]
         if pieces(out) != pieces(rows):
             thin.fallbacks += 1
-            return base(rows, cover, k=k, h=h, limit=limit, orbit=orbit)
+            out = base(rows, cover, k=k, h=h, limit=limit, orbit=orbit)
+        if fix and thin.points is not None:
+            cleaned = outliers.clean(out, thin.points, k, h, orbit)
+            thin.removed += sum(a != b for r, q in zip(out, cleaned) for a, b in zip(r, q))
+            out = cleaned
         return out
     thin.fallbacks = 0
+    thin.removed = 0
+    thin.points = None
     return thin
