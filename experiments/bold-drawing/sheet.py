@@ -6,10 +6,11 @@ from PIL import Image, ImageDraw
 INK, PAPER, ADDED, REMOVED, LABEL = (0, 0, 0), (255, 255, 255), (0, 150, 70), (235, 120, 150), (120, 120, 120)
 
 
-def sheet(bands, path, scale=3, diff=False, gap=2):
+def sheet(bands, path, scale=3, diff=False, gap=2, marks=None):
     """bands: [(label, [(variant label, [rows per glyph])])]. With diff, every
     variant after the first is coloured against the first: green added, pink
-    removed (drawings are compared in the same box, top left aligned)."""
+    removed (drawings are compared in the same box, top left aligned).
+    marks: {(band label, variant label, glyph index): {(y, x): colour}}, painted last."""
     margin = 30
     lines = []
     for label, variants in bands:
@@ -27,6 +28,8 @@ def sheet(bands, path, scale=3, diff=False, gap=2):
                             img.putpixel((x + dx, y + 1), ADDED if ref is not None and not was else INK)
                         elif was:
                             img.putpixel((x + dx, y + 1), REMOVED)
+                for (my, mx), colour in ((marks or {}).get((label, vlabel, n)) or {}).items():
+                    img.putpixel((x + mx, my + 1), colour)
                 x += (len(g[0]) if g else 0) + gap
             lines.append((f'{label} {vlabel}', img))
     W = max(i.width for _, i in lines)
