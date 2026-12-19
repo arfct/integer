@@ -44,6 +44,9 @@ args.add_argument('--png', default=os.path.join(HERE, '..', 'build', 'proof.png'
 args.add_argument('--glyphs', default=GLYPHS, help='the sources the font is compared with')
 args.add_argument('--reading', action='store_true', help='also fail look-alike drawings (I l 1, O 0, S 5, B 8) and digits that touch')
 args.add_argument('--text', default='Hamburgefonstiv 0123 @&% Åéîõü')
+args.add_argument('--outliers', action='store_true',
+                  help='also report, for Bold up to 24 rows, single pixels that stick out where the outline has no point '
+                       '(experiments/bold-drawing/outliers.py; Inter sources only). A report: it does not fail the check')
 opt = args.parse_args()
 GLYPHS = opt.glyphs
 
@@ -210,4 +213,11 @@ for im in rows_out:
 sheet = sheet.resize((sheet.width * 3, sheet.height * 3), Image.NEAREST)
 sheet.save(opt.png)
 print('all exact' if ok else 'FAILURES above', '->', opt.png)
+if opt.outliers:
+    import string
+    import sys
+    sys.path.insert(0, os.path.join(HERE, '..', 'experiments', 'bold-drawing'))
+    import outliers
+    outliers.report([('outliers', GLYPHS)], sorted(g for g in set(sizes.values()) if g <= 24),
+                    list(string.ascii_letters + string.digits), worst=12)
 raise SystemExit(0 if ok else 1)

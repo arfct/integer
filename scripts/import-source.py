@@ -121,6 +121,9 @@ args.add_argument('--parity', default='avv', choices=('off', 'avv', 'all'),
                   help='let A V v (avv, the default) or A V v W w M (all) change width by a pixel for an apex one stroke wide; off keeps every width')
 args.add_argument('--no-redraw', action='store_true', help='skip the fixed-step redraw of the diagonal letters')
 args.add_argument('--no-bars', action='store_true', help="leave the bars at the source's own thickness")
+args.add_argument('--erosion', default='runs', choices=('runs', 'pen', 'pen-raw'),
+                  help="how strokes thicker than one pixel are eroded: 'runs' is thin() below, 'pen' is the trial in experiments/bold-drawing/pen.py, "
+                       "which also removes single pixels that stick out where the outline has no point; 'pen-raw' leaves those in")
 opt = args.parse_args()
 SRC = dict(SOURCES[opt.source])
 SRC['axes'] = dict(SRC['axes'])
@@ -573,6 +576,14 @@ def thin(rows, cover, k=1, h=1, limit=0.95, orbit=None):
     return [''.join('#' if v else '.' for v in r) for r in ink]
 
 
+if opt.erosion != 'runs':
+    # A trial, see docs/research/2026-12-19-bold-drawing.md. One-pixel strokes still go through thin().
+    sys.path.insert(0, os.path.join(HERE, '..', 'experiments', 'bold-drawing'))
+    import pen as _pen
+    import outliers as _outliers
+    thin = _pen.make(thin, pieces, fix=opt.erosion == 'pen')
+
+
 def bitmap_rows_of_H(path, grid):
     face = freetype.Face(path)
     face.set_pixel_sizes(0, grid)
@@ -971,6 +982,8 @@ def render_font(path, grid, smear, stem, tally=None, mirrors=None, asc=None):
         if rows:
             face.load_char(cp, flags)
             g = face.glyph
+            if opt.erosion == 'pen':
+                thin.points = _outliers.corners(g.outline, left, top)
             g.render(freetype.FT_RENDER_MODE_NORMAL)
             gray, gl, gt = bitmap_rows(g.bitmap), g.bitmap_left, g.bitmap_top
             cover = [[0.0] * len(rows[0]) for _ in rows]
