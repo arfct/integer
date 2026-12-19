@@ -1,0 +1,18 @@
+# Integer Roboto Flex Compact, 7-row grid, bold: hand fixes. These win over bold.txt at build time
+# and are not touched by the importer.
+
+# square, to differ from O
+name: zero
+unicode: U+0030
+advance: 5
+
+......
+......
+......
+####..
+####..
+####..
+####..
+####..
+......
+......

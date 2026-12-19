@@ -96,11 +96,11 @@ ROOT = os.path.join(HERE, '..')
 SOURCES = {
     'inter': dict(family='Integer Sans', label='Inter 4.1', path='vendor/inter/InterVariable.ttf', out='glyphs',
                   grids='7-48', axes={}, opsz=(14, 32), weights=dict(light=300, regular=400, bold=700), ascender=0, gap=0),
-    'flex': dict(family='Integer Flex', label='Roboto Flex 3.200', path='vendor/roboto-flex/RobotoFlex-Variable.ttf',
-                 out='glyphs/flex', grids='7-26', axes={'wdth': 100}, opsz=(8, 32),
+    'roboto-flex': dict(family='Integer Roboto Flex', label='Roboto Flex 3.200', path='vendor/roboto-flex/RobotoFlex-Variable.ttf',
+                 out='glyphs/roboto-flex', grids='7-26', axes={'wdth': 100}, opsz=(8, 32),
                  weights=dict(regular=400, medium=500, bold=700), ascender=1, gap=1),
-    'flex-compact': dict(family='Integer Flex Compact', label='Roboto Flex 3.200', path='vendor/roboto-flex/RobotoFlex-Variable.ttf',
-                         out='glyphs/flex-compact', grids='7-26', axes={'wdth': 38}, opsz=(30, 30),
+    'roboto-flex-compact': dict(family='Integer Roboto Flex Compact', label='Roboto Flex 3.200', path='vendor/roboto-flex/RobotoFlex-Variable.ttf',
+                         out='glyphs/roboto-flex-compact', grids='7-26', axes={'wdth': 38}, opsz=(30, 30),
                          weights=dict(regular=400, medium=500, bold=700), ascender=1, gap=1),
 }
 UPM = 2048

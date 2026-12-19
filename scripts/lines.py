@@ -3,7 +3,7 @@
     python scripts/lines.py --out sheet.png [--scale 4] [--width 0] ROW [ROW ...]
 
 A ROW is `glyphs-dir:grid:weight:text`, for example
-`glyphs/flex:17:regular:TO FROM RE`. The sheet stacks the rows, each under a
+`glyphs/roboto-flex:17:regular:TO FROM RE`. The sheet stacks the rows, each under a
 caption set in Integer Sans 10 Regular that names the directory, grid, weight
 and the line's width in pixels. Drawings come from <weight>.txt with
 <weight>.overrides.txt on top, the same pixels the build packs and check.py
