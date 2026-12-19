@@ -1,6 +1,6 @@
 """Straight diagonals: fixed-step redraws of the letters built from straight strokes.
 
-The erosion in import-inter.py tests one pixel at a time and cannot see a
+The erosion in import-source.py tests one pixel at a time and cannot see a
 slope, so the diagonals it leaves take uneven steps. After it, each letter
 here is drawn again from its strokes: a line from one stroke end to the other
 whose steps are as even as whole pixels allow, at a thickness that reads as

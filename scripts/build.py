@@ -1,6 +1,11 @@
-"""Build Integer Sans: a variable pixel font in which every instance is a real bitmap.
+"""Build an Integer family: a variable pixel font in which every instance is a real bitmap.
 
     python scripts/build.py [--family "Integer Sans"] [--min-size 7] [--max-size 24] [--default-size 16] [--out build]
+                            [--glyphs glyphs] [--weights light,regular,bold] [--source inter]
+
+--glyphs is the directory of drawings, --weights the weights in it, lightest
+first, and --source the typeface they were rendered from, for the copyright
+notice. The defaults build Integer Sans; see the README for the other families.
 
 Two families ship: Integer Sans (7 to 24) and Integer Sans Display (25 to
 48, --default-size 32 --out build/display). Each file is padded only to its
@@ -16,7 +21,8 @@ and packs all drawings into one variable font with two stepped axes:
         picks the right drawing by itself. Sizes that are a multiple of a
         grid reuse that grid's drawing (a duplicate master: more bytes, no
         more drawing).
-  wght  400 Regular, 700 Bold; snaps at 550.
+  wght  one master per weight, at its CSS value (WEIGHTS); it snaps half
+        way between two neighbours.
 
 Drawings on different grids have different rectangle counts, so every glyph
 is padded to the largest count with zero-size rectangles; the padding is
@@ -49,8 +55,13 @@ from fontTools.ttLib import newTable
 VERSION = '0.2'
 NOTICE = 'Prototype: a pipeline test, not a finished typeface. Latin-1 only, machine-rendered, no kerning; may change.'
 UPM = 5040                      # divisible by 8, 9, 10, 12, 14, 16; 11 rounds by 0.04%
-WEIGHTS = [('light', 'Light', 200, 0), ('regular', 'Regular', 400, 1), ('bold', 'Bold', 800, 2)]
-DEFAULT_WEIGHT = 1
+# weight -> (style name, value on the wght axis and in usWeightClass)
+WEIGHT_TABLE = {'light': ('Light', 200), 'regular': ('Regular', 400), 'medium': ('Medium', 500), 'bold': ('Bold', 800)}
+# source -> the notice of the typeface the drawings derive from
+DERIVED = {
+    'inter': 'Inter, Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter)',
+    'roboto-flex': 'Roboto Flex, Copyright 2017 The Roboto Flex Project Authors (https://github.com/TypeNetwork/Roboto-Flex)',
+}
 HERE = os.path.dirname(os.path.abspath(__file__))
 GLYPHS = os.path.join(HERE, '..', 'glyphs')
 
@@ -60,7 +71,14 @@ args.add_argument('--out', default=os.path.join(HERE, '..', 'build'))
 args.add_argument('--min-size', type=int, default=7)
 args.add_argument('--max-size', type=int, default=24)
 args.add_argument('--default-size', type=int, default=16, help='the default master; must be an exact size in range')
+args.add_argument('--glyphs', default=GLYPHS, help='the directory of drawings: <grid>/<weight>.txt')
+args.add_argument('--weights', default='light,regular,bold', help='the weights to pack, lightest first; regular is the default')
+args.add_argument('--source', default='inter', choices=sorted(DERIVED), help='the typeface the drawings derive from')
 opt = args.parse_args()
+GLYPHS = opt.glyphs
+# (key, style, weight value, position on the design axis)
+WEIGHTS = [(k, WEIGHT_TABLE[k][0], WEIGHT_TABLE[k][1], i) for i, k in enumerate(opt.weights.split(','))]
+DEFAULT_WEIGHT = next(i for k, _, _, i in WEIGHTS if k == 'regular')
 FAMILY = opt.family
 DEFAULT = opt.default_size
 os.makedirs(opt.out, exist_ok=True)
@@ -203,7 +221,7 @@ def build_master(size, weight_key, style, path):
         'uniqueFontIdentifier': f'{FAMILY} {style} {VERSION}', 'fullName': f'{FAMILY} {style}',
         'psName': f'{FAMILY.replace(" ", "")}-{style.replace(" ", "")}', 'version': f'Version {VERSION} (prototype)',
         'description': NOTICE,
-        'copyright': 'Copyright 2026 Artifact. Derived from Inter, Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter).',
+        'copyright': f'Copyright 2026 Artifact. Derived from {DERIVED[opt.source]}.',
         'licenseDescription': 'This Font Software is licensed under the SIL Open Font License, Version 1.1. '
                               'This license is available with a FAQ at: https://openfontlicense.org',
         'licenseInfoURL': 'https://openfontlicense.org',
@@ -230,8 +248,17 @@ for i, s in enumerate(sizes):
         size_map.append((sizes[i + 1] - 0.4, i + 1))
 ds.addAxis(AxisDescriptor(tag='opsz', name='Size', minimum=sizes[0], default=DEFAULT, maximum=sizes[-1],
                           map=size_map))
-ds.addAxis(AxisDescriptor(tag='wght', name='Weight', minimum=200, default=400, maximum=800,
-                          map=[(200, 0), (299.99, 0), (300, 1), (400, 1), (599.99, 1), (600, 2), (800, 2)]))
+# The weight axis runs from the lightest weight's value to the heaviest's and
+# steps half way between two neighbours: with Light 200, Regular 400 and
+# Bold 800 it steps at 300 and 600, so a CSS weight of 700 is Bold.
+weight_map = []
+for i, (_, _, v, pos) in enumerate(WEIGHTS):
+    if i:
+        mid = (WEIGHTS[i - 1][2] + v) / 2
+        weight_map += [(mid - 0.01, pos - 1), (mid, pos)]
+    weight_map.append((v, pos))
+ds.addAxis(AxisDescriptor(tag='wght', name='Weight', minimum=WEIGHTS[0][2], default=WEIGHT_TABLE['regular'][1],
+                          maximum=WEIGHTS[-1][2], map=weight_map))
 for s in sizes:
     for key, style, _, w in WEIGHTS:
         path = os.path.join(opt.out, 'masters', f'{s}-{key}.ttf')
@@ -281,9 +308,8 @@ buildStatTable(vf, [
     {'tag': 'opsz', 'name': 'Size', 'values': [
         {'value': s, 'name': f'{s}', **({'flags': 0x2} if s == DEFAULT else {})} for s in sizes]},
     {'tag': 'wght', 'name': 'Weight', 'values': [
-        {'value': 200, 'name': 'Light'},
-        {'value': 400, 'name': 'Regular', 'flags': 0x2, 'linkedValue': 800},
-        {'value': 800, 'name': 'Bold'}]},
+        {'value': v, 'name': style, **({'flags': 0x2, 'linkedValue': WEIGHT_TABLE['bold'][1]} if key == 'regular' else {})}
+        for key, style, v, _ in WEIGHTS]},
 ])
 gasp = newTable('gasp')                     # Windows GDI: no grayscale, just the bitmap
 gasp.version = 1

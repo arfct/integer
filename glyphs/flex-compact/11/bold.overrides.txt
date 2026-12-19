@@ -1,0 +1,42 @@
+# Integer Flex Compact, 11-row grid, bold: hand fixes. These win over bold.txt at build time
+# and are not touched by the importer.
+
+# diagonal, to differ from H; a pixel wider
+name: N
+unicode: U+004E
+advance: 8
+
+.........
+.........
+.........
+.........
+.##..##..
+.###.##..
+.###.##..
+.######..
+.######..
+.##.###..
+.##.###..
+.##..##..
+.........
+.........
+
+# open apex, to differ from H
+name: M
+unicode: U+004D
+advance: 9
+
+..........
+..........
+..........
+..........
+.##...##..
+.###.###..
+.###.###..
+.#######..
+.##.#.##..
+.##.#.##..
+.##...##..
+.##...##..
+..........
+..........

@@ -1,4 +1,4 @@
-# Integer Sans, 45-row grid, light. Generated from Inter 4.1 by scripts/import-inter.py
+# Integer Sans, 45-row grid, light. Generated from Inter 4.1 by scripts/import-source.py
 # (opsz 32, wght 302.5, stem 3px, bar 3px). Do not edit: put hand fixes in light.overrides.txt.
 # grid: 45
 # ascent: 46

@@ -38,7 +38,7 @@ mine = ap.parse_args()
 import lib          # noqa: E402
 import measure      # noqa: E402
 
-SRC = os.path.join(lib.ROOT, 'scripts', 'import-inter.py')
+SRC = os.path.join(lib.ROOT, 'scripts', 'import-source.py')
 code = open(SRC).read()
 code = code[:code.index('tmp = tempfile.mkdtemp()')]
 imp = {'__file__': SRC, '__name__': 'importer'}

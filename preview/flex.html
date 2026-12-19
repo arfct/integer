@@ -1,0 +1,39 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Integer Flex and Integer Flex Compact</title>
+<style>
+  @font-face { font-family: "Integer Flex"; src: url(../build/flex/IntegerFlex-VF.woff2) format("woff2"); font-weight: 400 800; }
+  @font-face { font-family: "Integer Flex Compact"; src: url(../build/flex-compact/IntegerFlexCompact-VF.woff2) format("woff2"); font-weight: 400 800; }
+  body { margin: 24px; font: 12px system-ui; color: #111; background: #fff; }
+  header { display: flex; gap: 16px; align-items: center; margin-bottom: 16px; }
+  input[type=text] { width: 520px; }
+  h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: #777; margin: 28px 0 10px; }
+  .row { display: flex; align-items: baseline; gap: 12px; }
+  .row span { width: 28px; color: #777; text-align: right; flex: none; }
+  .t { font-optical-sizing: auto; -webkit-font-smoothing: none; line-height: 1.2; white-space: pre; }
+</style>
+<header>
+  <label>Text <input type="text" id="text" value="12 DEC 2026 09:14  FROM: MARGOT  +1 510 555 0188  P.01/03"></label>
+  <label>Weight <select id="wght"><option value="400" selected>Regular</option><option value="500">Medium</option><option value="800">Bold</option></select></label>
+</header>
+<p>Local specimen. Build both families first (see the README), serve the repo root and open <code>preview/flex.html</code>. Every size from 7 to 26 is its own drawing.</p>
+<h2>Integer Flex, 7 to 26</h2>
+<div id="flex"></div>
+<h2>Integer Flex Compact, 7 to 26</h2>
+<div id="compact"></div>
+<script>
+  const el = id => document.getElementById(id);
+  function ladder(into, family) {
+    into.textContent = '';
+    for (let s = 7; s <= 26; s++) {
+      const row = document.createElement('div'); row.className = 'row';
+      const n = document.createElement('span'); n.textContent = s;
+      const t = document.createElement('div'); t.className = 't';
+      t.style.fontFamily = `"${family}"`; t.style.fontSize = s + 'px'; t.style.fontWeight = el('wght').value;
+      t.textContent = el('text').value;
+      row.append(n, t); into.append(row);
+    }
+  }
+  function draw() { ladder(el('flex'), 'Integer Flex'); ladder(el('compact'), 'Integer Flex Compact'); }
+  el('text').oninput = draw; el('wght').onchange = draw; draw();
+</script>
