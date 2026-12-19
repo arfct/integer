@@ -1,0 +1,2 @@
+Roboto Flex 3.200 by The Roboto Flex Project Authors, SIL Open Font License 1.1 (LICENSE.txt).
+https://github.com/google/fonts/tree/main/ofl/robotoflex. Only the variable font is vendored, as RobotoFlex-Variable.ttf (upstream name `RobotoFlex[GRAD,XOPQ,XTRA,YOPQ,YTAS,YTDE,YTFI,YTLC,YTUC,opsz,slnt,wdth,wght].ttf`, sha256 9b523f7d82593df0107173849ebb8c817471a1df4b4fb2c3cbf40cfd810c8281); the importer reads it.

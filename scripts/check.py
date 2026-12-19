@@ -1,4 +1,4 @@
-"""Render Integer Sans through FreeType at every exact size and prove it is a bitmap.
+"""Render an Integer family through FreeType at every exact size and prove it is a bitmap.
 
     python scripts/check.py [--font build/IntegerSans-VF.ttf] [--png build/proof.png] [--glyphs glyphs]
 
@@ -12,7 +12,14 @@ A size and weight passes when:
     in the same place against the baseline and origin, rows over the line
     box's ascent (a raised accent) and under its descent included,
   - the glyphs with a crossbar (H A E F B P R G e f t 4) still have one (a run
-    of 3+ pixels on an interior row; 2+ on grids up to 9 rows).
+    of 3+ pixels on an interior row; 2+ on grids up to 9 rows, and on a
+    letter under 5 pixels wide).
+With --reading, which the families made for print are checked with, also:
+  - no two of the characters that are read for one another are the same
+    drawing: I l 1, O 0, S 5, B 8,
+  - no two digits set side by side touch: no pixel of one is beside a pixel
+    of the other, corners included.
+Every failure of a size and weight is listed, not the first alone.
 The PNG shows every exact size in every weight, magnified 3x with nearest
 neighbour so the real pixels are visible. Each line's strip is as tall as the
 ink the font can set at that size (sizes.json `box`), so nothing is cropped
@@ -35,6 +42,7 @@ args = argparse.ArgumentParser()
 args.add_argument('--font', default=os.path.join(HERE, '..', 'build', 'IntegerSans-VF.ttf'))
 args.add_argument('--png', default=os.path.join(HERE, '..', 'build', 'proof.png'))
 args.add_argument('--glyphs', default=GLYPHS, help='the sources the font is compared with')
+args.add_argument('--reading', action='store_true', help='also fail look-alike drawings (I l 1, O 0, S 5, B 8) and digits that touch')
 args.add_argument('--text', default='Hamburgefonstiv 0123 @&% Åéîõü')
 opt = args.parse_args()
 GLYPHS = opt.glyphs
@@ -63,9 +71,36 @@ def source(grid, weight_key):
             if lines[0].startswith('name:'):
                 f = {k.strip(): v.strip() for k, v in (l.split(':', 1) for l in lines)}
                 name, cps, left = f['name'], [int(u[2:], 16) for u in f.get('unicode', '').split()], int(f.get('left', 0))
+                ADVANCE[grid, weight_key, name] = int(f['advance'])
             else:
                 out[name] = (cps, {(top - 1 - i, left + j) for i, l in enumerate(lines) for j, c in enumerate(l) if c == '#'})
     return out
+
+
+ADVANCE = {}                    # (grid, weight, glyph name) -> advance in pixels, filled by source()
+ALIKE = [('I', 'l'), ('I', 'one'), ('l', 'one'), ('O', 'zero'), ('S', 'five'), ('B', 'eight')]
+DIGITS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine']
+
+
+def check_reading(grid, weight_key):
+    """(pairs of ALIKE drawn the same, pairs of digits that touch) in the sources."""
+    src = source(grid, weight_key)
+
+    def shape(n):
+        ink = src[n][1]
+        y0, x0 = min(y for y, _ in ink), min(x for _, x in ink)
+        return {(y - y0, x - x0) for y, x in ink}
+    same = [f'{a}={b}' for a, b in ALIKE if a in src and b in src and src[a][1] and src[b][1] and shape(a) == shape(b)]
+    touch = []
+    for a in DIGITS:
+        for b in DIGITS:
+            if a not in src or b not in src:
+                continue
+            adv = ADVANCE[grid, weight_key, a]
+            right = {(y, x + adv) for y, x in src[b][1]}
+            if any((y + dy, x + dx) in right for y, x in src[a][1] for dy in (-1, 0, 1) for dx in (0, 1)):
+                touch.append(f'{src[a][0] and chr(src[a][0][0])}{src[b][0] and chr(src[b][0][0])}')
+    return same, touch
 
 
 def glyph_bitmap(face, cp):
@@ -128,7 +163,8 @@ def check_glyphs(face, grid, weight_key, scale):
                 for a, b in zip(xs, xs[1:]):
                     run = run + 1 if b == a + 1 else 1
                     longest = max(longest, run)
-            if longest < (2 if grid <= 9 else 3):
+            width = max(x for _, x in src) - min(x for _, x in src) + 1
+            if longest < min(2 if grid <= 9 else 3, max(2, width - 2)):
                 no_bar.append(name)
     return mismatched, no_bar
 
@@ -145,17 +181,24 @@ for size, grid in sorted(sizes.items()):
         adv = face.glyph.advance.x / 64
         want = info['H'][f'{size}/{weight}']
         key = info['weights'][str(weight)]
-        status = 'exact'
+        fails = []
         if gray:
-            status = f'FAIL gray={gray}'
-        elif abs(adv - want) > 0.05:
-            status = f'FAIL H advance {adv} (want {want})'
-        else:
+            fails.append(f'gray={gray}')
+        if abs(adv - want) > 0.05:
+            fails.append(f'H advance {adv} (want {want})')
+        if not fails:
             mismatched, no_bar = check_glyphs(face, grid, key, size // grid)
             if mismatched:
-                status = f'FAIL ink differs from source for {len(mismatched)} glyphs: ' + ' '.join(mismatched[:6])
-            elif no_bar:
-                status = 'FAIL crossbar missing: ' + ' '.join(no_bar)
+                fails.append(f'ink differs from source for {len(mismatched)} glyphs: ' + ' '.join(mismatched[:6]))
+            if no_bar:
+                fails.append('crossbar missing: ' + ' '.join(no_bar))
+            if opt.reading:
+                same, touch = check_reading(grid, key)
+                if same:
+                    fails.append('drawn the same: ' + ' '.join(same))
+                if touch:
+                    fails.append(f'{len(touch)} digit pairs touch: ' + ' '.join(touch[:8]))
+        status = 'FAIL ' + '; '.join(fails) if fails else 'exact'
         ok &= status == 'exact'
         print(f'{size:2d}px {key:7s} {grid}-row x{size // grid}: ink {ink:5d} gray {gray:4d} {status}')
         rows_out.append(im)

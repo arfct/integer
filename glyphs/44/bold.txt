@@ -1,4 +1,4 @@
-# Integer Sans, 44-row grid, bold. Generated from Inter 4.1 by scripts/import-inter.py
+# Integer Sans, 44-row grid, bold. Generated from Inter 4.1 by scripts/import-source.py
 # (opsz 32, wght 734.5, stem 7px, bar 6px). Do not edit: put hand fixes in bold.overrides.txt.
 # grid: 44
 # ascent: 45

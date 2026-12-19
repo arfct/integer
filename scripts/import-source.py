@@ -1,6 +1,14 @@
-"""Render Inter to pixel grids: the drawings for Integer Sans.
+"""Render a source typeface to pixel grids: the drawings for an Integer family.
 
-    python scripts/import-inter.py [--grids 8-24] [--weights light,regular,bold] [--charset charset.txt]
+    python scripts/import-source.py [--source inter] [--grids 8-24] [--weights light,regular,bold] [--charset charset.txt]
+
+SOURCES below names each source: the variable font in vendor/, the family it
+becomes, where its drawings go, the axes it is pinned on, the optical sizes it
+has, and the weights drawn from it. Nothing else in this file knows which
+typeface it is reading: glyphs are found by codepoint, the heaviest weight is
+read from the font, and the symmetry and derivation rules are each checked
+against the source's own outlines before they are applied. The text below
+describes the method with Inter, the first source, as the example.
 
 For each grid (rows per em) the importer fixes the vertical metrics once, in
 whole rows, from Inter's proportions: descender, baseline, x-height, cap
@@ -42,6 +50,9 @@ A V v change width by a pixel where that makes the apex exactly one stroke
 wide (--parity avv, the default). --parity all lets W w M do the same;
 --parity off keeps every width.
 """
+from fontTools.pens.recordingPen import DecomposingRecordingPen
+from fontTools.pens.basePen import decomposeQuadraticSegment
+from fontTools.misc.bezierTools import solveQuadratic
 import argparse
 import collections
 import ctypes
@@ -55,7 +66,7 @@ import unicodedata
 
 import freetype
 import numpy as np
-from fontTools import subset
+from fontTools import agl, subset
 from fontTools.ttLib import TTFont
 from fontTools.ttLib.tables import ttProgram
 from fontTools.ttLib.tables._g_l_y_f import Glyph, GlyphCoordinates
@@ -65,20 +76,61 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import diagonals    # noqa: E402
 
-INTER = os.path.join(HERE, '..', 'vendor', 'inter', 'InterVariable.ttf')
+ROOT = os.path.join(HERE, '..')
+# The sources. Each is a variable font with a wght axis and 2048 units per em.
+#   family    the family the drawings are for (the header of every file)
+#   label     the source's name and version, for that header
+#   path      the font, under the repo root
+#   out       where the drawings go, under the repo root
+#   grids     the grids imported when --grids is not given
+#   axes      axes pinned off their default, for every instance
+#   opsz      (lowest, highest) optical size: the grid, held in this range
+#   weights   weight name -> the source weight whose stem-to-em ratio sets
+#             that weight's stem in pixels at each grid
+#   ascender  rows the ascender stands over the cap height at least. 0 keeps
+#             the source's proportion, which at most grids rounds to the same
+#             row as the capitals; 1 keeps l one row taller than I at every
+#             grid, for a source whose l and I are both a bare stem.
+#   gap       columns of clear paper every letter and digit keeps at its right
+#             inside its own advance, at least. 0 leaves the hinter's advance.
+SOURCES = {
+    'inter': dict(family='Integer Sans', label='Inter 4.1', path='vendor/inter/InterVariable.ttf', out='glyphs',
+                  grids='7-48', axes={}, opsz=(14, 32), weights=dict(light=300, regular=400, bold=700), ascender=0, gap=0),
+    'roboto-flex': dict(family='Integer Roboto Flex', label='Roboto Flex 3.200', path='vendor/roboto-flex/RobotoFlex-Variable.ttf',
+                 out='glyphs/roboto-flex', grids='7-26', axes={'wdth': 100}, opsz=(8, 32),
+                 weights=dict(regular=400, medium=500, bold=700), ascender=1, gap=1),
+    'roboto-flex-compact': dict(family='Integer Roboto Flex Compact', label='Roboto Flex 3.200', path='vendor/roboto-flex/RobotoFlex-Variable.ttf',
+                         out='glyphs/roboto-flex-compact', grids='7-26', axes={'wdth': 38}, opsz=(30, 30),
+                         weights=dict(regular=400, medium=500, bold=700), ascender=1, gap=1),
+}
 UPM = 2048
 
 args = argparse.ArgumentParser()
-args.add_argument('--grids', default='7-48')
-args.add_argument('--weights', default='light,regular,bold')
+args.add_argument('--source', default='inter', choices=sorted(SOURCES))
+args.add_argument('--grids', default=None, help="default: the source's own range")
+args.add_argument('--weights', default=None, help="default: every weight of the source")
 args.add_argument('--charset', default=os.path.join(HERE, '..', 'charset.txt'))
-args.add_argument('--out', default=os.path.join(HERE, '..', 'glyphs'))
+args.add_argument('--out', default=None, help="default: the source's own directory")
+args.add_argument('--axis', action='append', default=[], metavar='TAG=VALUE',
+                  help="pin an axis, over the source's own setting (for trials), e.g. --axis wdth=62; opsz=N fixes the optical size")
+args.add_argument('--font', default=None, help="read this variable font in place of the source's own (for trials)")
+args.add_argument('--no-guard', action='store_true',
+                  help='mirror every listed glyph whether or not the source draws it symmetric (the rule before the guard, for comparison)')
 args.add_argument('--no-derive', action='store_true', help='skip the derivation stage (shared parts, accents)')
 args.add_argument('--parity', default='avv', choices=('off', 'avv', 'all'),
                   help='let A V v (avv, the default) or A V v W w M (all) change width by a pixel for an apex one stroke wide; off keeps every width')
 args.add_argument('--no-redraw', action='store_true', help='skip the fixed-step redraw of the diagonal letters')
 args.add_argument('--no-bars', action='store_true', help="leave the bars at the source's own thickness")
 opt = args.parse_args()
+SRC = dict(SOURCES[opt.source])
+SRC['axes'] = dict(SRC['axes'])
+for kv in opt.axis:
+    tag, value = kv.split('=')
+    if tag == 'opsz':
+        SRC['opsz'] = (float(value), float(value))
+    else:
+        SRC['axes'][tag] = float(value)
+opt.out = opt.out or os.path.join(ROOT, SRC['out'])
 
 
 def parse_range(s):
@@ -92,16 +144,16 @@ def parse_range(s):
     return out
 
 
-grids = parse_range(opt.grids)
-weights = opt.weights.split(',')
+grids = parse_range(opt.grids or SRC['grids'])
+weights = opt.weights.split(',') if opt.weights else list(SRC['weights'])
 charset = sorted({int(l.strip()[2:], 16) for l in open(opt.charset) if l.strip().startswith('U+')})
 
-# --- Inter, subset to the charset, as a variable font -----------------------
-base = TTFont(INTER)
+# --- The source, subset to the charset, as a variable font ------------------
+base = TTFont(opt.font or os.path.join(ROOT, SRC['path']))
 cmap = base.getBestCmap()
 missing = [cp for cp in charset if cp not in cmap]
 if missing:
-    print('not in Inter:', ' '.join(f'U+{cp:04X}' for cp in missing))
+    print(f"not in {SRC['label']}:", ' '.join(f'U+{cp:04X}' for cp in missing))
 charset = [cp for cp in charset if cp in cmap]
 sub = subset.Subsetter(subset.Options(layout_features=[], name_IDs=['*'], notdef_outline=True,
                                       recalc_bounds=True, glyph_names=True))
@@ -110,54 +162,113 @@ sub.subset(base)
 buf = io.BytesIO()
 base.save(buf)
 VF = buf.getvalue()
-names = {cp: base.getBestCmap()[cp] for cp in charset}
+# A drawing is named for its character, not for the source's glyph: the Adobe
+# glyph list's name, or uniXXXX. The rules below (symmetry, diagonals) and the
+# build look glyphs up by these names, whatever the source calls its own.
+names = {cp: 'uni%04X' % cp if cp == 0xB5 else agl.UV2AGL.get(cp, 'uni%04X' % cp) for cp in charset}
+GLYPH = {chr(cp): g for cp, g in base.getBestCmap().items()}        # character -> the source's glyph name
+AXES = {a.axisTag: (a.minValue, a.defaultValue, a.maxValue) for a in base['fvar'].axes}
+WMAX = float(AXES['wght'][2])                                       # the heaviest weight the source has
 
 
 def instance(opsz, wght):
+    """The source at one optical size and weight; every other axis at the
+    source's setting (SRC['axes']) or its default, values held in the axis range."""
     f = TTFont(io.BytesIO(VF))
-    return instantiateVariableFont(f, {'opsz': float(opsz), 'wght': float(wght)}, inplace=True,
-                                   updateFontNames=False)
+    loc = {tag: d for tag, (_, d, _) in AXES.items()}
+    loc.update(SRC['axes'], opsz=opsz, wght=wght)
+    loc = {tag: min(AXES[tag][2], max(AXES[tag][0], float(v))) for tag, v in loc.items() if tag in AXES}
+    return instantiateVariableFont(f, loc, inplace=True, updateFontNames=False)
 
 
 # --- Design-space measurements (unhinted) ----------------------------------
-def top_of(font, name):
-    g = font['glyf'][name]
+def top_of(font, ch):
+    g = font['glyf'][GLYPH[ch]]
     g.recalcBounds(font['glyf'])
     return g.yMax
 
 
-def bottom_of(font, name):
-    g = font['glyf'][name]
+def bottom_of(font, ch):
+    g = font['glyf'][GLYPH[ch]]
     g.recalcBounds(font['glyf'])
     return g.yMin
 
 
 def stem_of(font):
-    g = font['glyf']['I']
-    g.recalcBounds(font['glyf'])
-    return g.xMax - g.xMin
+    """The width of the I's stem in units: the I's outline cut at half its
+    height, so that an I with serifs (a monospaced source) measures the stem
+    and not the serifs. An I that is a plain bar (the cut is over 0.9 of the
+    width) measures its own width."""
+    glyf = font['glyf']
+    g = glyf[GLYPH['I']]
+    g.recalcBounds(glyf)
+    y = (g.yMin + g.yMax) / 2 + 0.5         # off the integer grid: no point lies on the cut
+    pen = DecomposingRecordingPen(font.getGlyphSet())
+    font.getGlyphSet()[GLYPH['I']].draw(pen)
+    xs, start = [], None
+    for op, pts in pen.value:
+        if op == 'moveTo':
+            start = here = pts[0]
+            continue
+        if op == 'closePath':
+            segs, here = ([(here, start)] if here != start else []), start
+        elif op == 'lineTo':
+            segs, here = [(here, pts[0])], pts[0]
+        else:                               # qCurveTo: one or more quadratics
+            quads = decomposeQuadraticSegment(pts)
+            segs, prev = [], here
+            for off, on in quads:
+                segs.append((prev, off, on))
+                prev = on
+            here = pts[-1]
+        for seg in segs:
+            if len(seg) == 2:
+                (x0, y0), (x1, y1) = seg
+                if (y0 - y) * (y1 - y) < 0:
+                    xs.append(x0 + (x1 - x0) * (y - y0) / (y1 - y0))
+            else:
+                (x0, y0), (x1, y1), (x2, y2) = seg
+                a, b, c = y0 - 2 * y1 + y2, 2 * (y1 - y0), y0 - y
+                for t in solveQuadratic(a, b, c):
+                    if 0 <= t <= 1:
+                        xs.append((1 - t) ** 2 * x0 + 2 * t * (1 - t) * x1 + t * t * x2)
+    whole = g.xMax - g.xMin
+    if len(xs) < 2 or max(xs) - min(xs) > 0.9 * whole:
+        return whole                        # a plain bar: its own width
+    return round(max(xs) - min(xs))
 
 
 def measure(opsz):
-    """Inter's metric lines at this optical size, in units: flat heights and overshoots."""
+    """The source's metric lines at this optical size, in units: flat heights and overshoots."""
     ref = instance(opsz, 400)
     cap, xh = top_of(ref, 'H'), top_of(ref, 'x')
-    return dict(cap=cap, x=xh, asc=top_of(ref, 'd'), desc=bottom_of(ref, 'p'),
+    # The ascender is the lowest any weight draws it (Roboto Flex lowers it as
+    # the weight rises), so that every weight's reaches the ascender row.
+    asc = min(top_of(ref, 'd'), top_of(instance(opsz, WMAX), 'd'))
+    return dict(cap=cap, x=xh, asc=asc, desc=bottom_of(ref, 'p'),
                 ovs_x=top_of(ref, 'o') - xh, ovs_c=top_of(ref, 'O') - cap, ovs_b=-bottom_of(ref, 'o'))
 
 
-stems = {}
-for w in range(100, 901, 20):
-    stems[w] = stem_of(instance(28, w))
-ratio = {k: stems[v] / UPM for k, v in (('light', 300), ('regular', 400), ('bold', 700))}
-print('stem/em: light %.4f regular %.4f bold %.4f black %.4f' % (ratio['light'], ratio['regular'], ratio['bold'], stems[900] / UPM))
+RATIO_OPSZ = min(SRC['opsz'][1], max(SRC['opsz'][0], 28))
+ratio = {k: stem_of(instance(RATIO_OPSZ, v)) / UPM for k, v in SRC['weights'].items()}
+print('stem/em: ' + ' '.join('%s %.4f' % kv for kv in ratio.items()) + ' heaviest %.4f' % (stem_of(instance(RATIO_OPSZ, WMAX)) / UPM))
+
+
+def stem_targets(grid):
+    """Stem in pixels for each weight at this grid: the ratio times the grid in
+    whole pixels, at least 1, never lighter than the weight before it, and
+    Bold at least a pixel over Regular."""
+    out, last = {}, 1
+    for k in SRC['weights']:
+        last = out[k] = max(last, round(ratio[k] * grid), out.get('regular', 0) + 1 if k == 'bold' else 0)
+    return out
 
 
 def weight_for_stem(units, opsz):
-    """The Inter weight whose I stem is `units` wide, by bisection on the design axis."""
-    if units >= stem_of(instance(opsz, 900)):
-        return 900.0
-    lo, hi = 100.0, 900.0
+    """The source weight whose I stem is `units` wide, by bisection on the design axis."""
+    if units >= stem_of(instance(opsz, WMAX)):
+        return WMAX
+    lo, hi = float(AXES['wght'][0]), WMAX
     for _ in range(14):
         mid = (lo + hi) / 2
         if stem_of(instance(opsz, mid)) < units:
@@ -169,11 +280,11 @@ def weight_for_stem(units, opsz):
 
 # --- Vertical fitting -------------------------------------------------------
 def grid_metrics(grid, d):
-    """Rows for each metric line at this grid, from Inter's proportions."""
+    """Rows for each metric line at this grid, from the source's proportions."""
     s = grid / UPM
     x = max(2, round(d['x'] * s))
     cap = max(x + 1, round(d['cap'] * s))
-    asc = max(cap, round(d['asc'] * s))
+    asc = max(cap + SRC['ascender'], round(d['asc'] * s))
     desc = max(1, round(-d['desc'] * s))
     ovs = 1 if d['ovs_x'] * s >= 0.5 else 0  # overshoot survives as a pixel only when it is big enough
     return dict(x=x, cap=cap, asc=asc, desc=desc, ovs=ovs)
@@ -250,7 +361,7 @@ def warp_font(font, pts):
 # --- Bars ---------------------------------------------------------------------
 def bar_units(font):
     """Height of the H's crossbar in the outline, in units."""
-    ys = sorted({y for _, y in font['glyf']['H'].coordinates})
+    ys = sorted({y for _, y in font['glyf'][GLYPH['H']].coordinates})
     return ys[2] - ys[1] if len(ys) == 4 else None
 
 
@@ -470,21 +581,68 @@ def bitmap_rows_of_H(path, grid):
     return bitmap_rows(face.glyph.bitmap)
 
 
-# Glyphs that Inter draws mirror-symmetric. Left-right mirrors about the ink's
-# centre column; top-bottom about its centre row. Rotational symmetry (S, Z, N)
-# is not enforced: those shapes differ top and bottom by design.
-SYM_LR = set('A H I M O T U V W X Y i l o v w x 0 8 ! " * + - . : = ^ _ |'.split()) | {
+# Glyphs a sans draws mirror-symmetric: the candidates for mirroring.
+# Left-right mirrors about the ink's centre column; top-bottom about its centre
+# row. Rotational symmetry (S, Z, N) is not enforced: those shapes differ top
+# and bottom by design.
+#
+# The lists say which glyphs may be mirrored, not that they are. A source may
+# draw any of them lopsided: a monospace gives l a tail and i a serif on one
+# side, and a slashed zero has its stroke on one diagonal. Mirroring those
+# folds the tail onto both sides (l reads as I) and the slash into a cross. So
+# each glyph is checked against the source before it is mirrored (`symmetric`):
+# the instance's own outline, unwarped and unhinted, must be its mirror image.
+SYM_LR = set('A H I M O T U V W X Y i l o v w x'.split()) | {
     'Adieresis', 'Acircumflex', 'Aring', 'Odieresis', 'Ocircumflex', 'Udieresis', 'Ucircumflex', 'Idieresis', 'Icircumflex',
     'odieresis', 'ocircumflex', 'idieresis', 'icircumflex',
     'exclam', 'quotedbl', 'asterisk', 'plus', 'hyphen', 'period', 'colon', 'equal', 'asciicircum', 'underscore', 'bar',
     'exclamdown', 'dieresis', 'degree', 'periodcentered', 'brokenbar', 'multiply', 'bullet',
-    'ellipsis', 'uni2423', 'zero', 'eight'}
+    'ellipsis', 'zero', 'eight'}
 # Not on the list although they look symmetric at a glance: a and u under a
 # dieresis, circumflex or ring (the base letter is not symmetric, so mirroring
 # folded it onto itself), and the tilde (point-symmetric, not mirror-symmetric).
 SYM_TB = {'H', 'I', 'O', 'X', 'o', 'x', 'zero', 'hyphen', 'equal', 'plus', 'bar', 'brokenbar', 'parenleft', 'parenright',
           'bracketleft', 'bracketright', 'braceleft', 'braceright', 'less', 'greater', 'periodcentered', 'multiply', 'bullet',
-          'colon', 'asterisk', 'degree', 'ordmasculine'} - {'asterisk', 'degree', 'ordmasculine'}
+          'colon'}
+# A glyph is its own mirror image when no part of the difference between the
+# outline and the flipped outline is wider than half the instance's stem, or
+# than SYM_GUARD of the em where the stem is lighter than twice that. A tail,
+# a one-sided serif or a slash is a whole stroke, so it is over the limit at
+# every weight. A symmetric letter differs from its mirror image only by an
+# optical correction (the crossing of X and the bar of H sit above the middle,
+# the legs of a heavy A and W differ in weight), which is a fraction of the
+# stroke: 0.031 em at most in the Regular and Bold of the faces measured,
+# against 0.047 em at the least for a real difference.
+SYM_GUARD, SYM_PPEM = 0.04, 256
+
+
+def symmetric(path, stem):
+    """({codepoints mirror-symmetric left to right}, {top to bottom}) in the
+    font at `path`, whose stem is `stem` units."""
+    face = freetype.Face(path)
+    face.set_pixel_sizes(0, SYM_PPEM)
+    steps = round(max(SYM_GUARD, stem / UPM / 2) * SYM_PPEM / 2)     # erosions that clear a difference that wide
+    lr, tb = set(), set()
+    for cp in charset:
+        if names[cp] not in SYM_LR and names[cp] not in SYM_TB:
+            continue
+        face.load_char(cp, freetype.FT_LOAD_TARGET_MONO | freetype.FT_LOAD_NO_HINTING)
+        face.glyph.render(freetype.FT_RENDER_MODE_MONO)
+        bm = face.glyph.bitmap
+        if not bm.rows:
+            continue
+        buf = np.frombuffer(bytes(bm.buffer), dtype=np.uint8).reshape(bm.rows, bm.pitch)
+        a = np.unpackbits(buf, axis=1)[:, :bm.width].astype(bool)
+        for flipped, into in ((a[:, ::-1], lr), (a[::-1], tb)):
+            d = a ^ flipped
+            for _ in range(steps):
+                if not d.any():
+                    break
+                q = np.pad(d, 1)
+                d = d & q[:-2, 1:-1] & q[2:, 1:-1] & q[1:-1, :-2] & q[1:-1, 2:]
+            if not d.any():
+                into.add(cp)
+    return lr, tb
 
 
 def full_width_bar(ink, y, x, my, x0, x1):
@@ -705,7 +863,94 @@ def redraw_rows(name, rows, hint, stem, bar):
     return [''.join('#' if v else '.' for v in r) for r in out], grown, status
 
 
-def render_font(path, grid, smear, stem, tally=None):
+ASCENDERS = ('b', 'd', 'h', 'k', 'l')      # letters whose top is a plain stem at the ascender
+
+
+def bar_of_G(rows, grid):
+    """The capital G with its bar drawn, where the render lost it.
+
+    The bar is what tells G from C. A narrow or small G comes out of the
+    render with the bar a pixel long, which is the stem alone. The bar is then
+    drawn on the top row of the stroke that closes the lower right, running
+    left from it: 3 pixels long (2 on grids up to 9 rows, and never longer
+    than leaves two columns of the letter's width), the length check.py asks
+    for. It is not drawn where it would touch the stem on the left, or where
+    the letter has no such stroke; the override is the place for those."""
+    ink = [(y, x) for y, r in enumerate(rows) for x, c in enumerate(r) if c == '#']
+    if not ink:
+        return rows
+    y0, y1 = min(y for y, _ in ink), max(y for y, _ in ink)
+    x0, x1 = min(x for _, x in ink), max(x for _, x in ink)
+    need = min(2 if grid <= 9 else 3, max(2, x1 - x0 + 1 - 2))
+    mid = (y0 + y1) / 2
+
+    def longest(y):
+        best = run = 0
+        for c in rows[y]:
+            run = run + 1 if c == '#' else 0
+            best = max(best, run)
+        return best
+    if any(longest(y) >= need for y in range(y0 + 1, y1)):
+        return rows                                         # check.py's test: a run that long on an interior row
+    # the stroke on the right edge, in the lower half: its top row takes the bar
+    col = [y for y in range(y0 + 1, y1) if rows[y][x1] == '#' and y >= mid - 1]
+    if not col:
+        return rows
+    top = col[0]
+    while top - 1 in col:
+        top -= 1
+    if top <= y0 + 1 and rows[top - 1][x1] == '#':
+        return rows                                         # the right edge is whole: an O, not a G
+    stem = 1
+    while rows[top][x0 + stem] == '#':
+        stem += 1
+    if x1 - need + 1 <= x0 + stem:
+        return rows                                         # no column left for the counter
+    out = [list(r) for r in rows]
+    for x in range(x1 - need + 1, x1 + 1):
+        out[top][x] = '#'
+    return [''.join(r) for r in out]
+
+
+def flag_of_one(rows):
+    """The figure one with its flag redrawn, where the render broke it.
+
+    The flag is a thin diagonal that leaves the top of the stem. Thinning can
+    take the pixel that joins the two, which leaves the stem a row short with
+    the flag's tip beside it, or the flag in two pieces. Such a flag is
+    redrawn over the same columns and rows as a stroke that steps down to the
+    left from the stem's top row, as thick as the render's flag was on
+    average. A flag that is whole, on a stem that reaches the top row, is kept."""
+    h, w = len(rows), len(rows[0])
+    foot = [x for x in range(w) if rows[-1][x] == '#']
+    if not foot or foot[-1] - foot[0] + 1 != len(foot):
+        return rows                                         # a one with a foot serif: not this shape
+    a, b = foot[0], foot[-1]
+    flag = {(y, x) for y in range(h) for x in range(a) if rows[y][x] == '#'}
+    if not flag or any(rows[y][x] == '#' for y in range(h) for x in range(b + 1, w)):
+        return rows
+    d, fw = max(y for y, _ in flag), a - min(x for _, x in flag)
+    whole = all(rows[0][x] == '#' for x in range(a, b + 1))
+    if whole:                                               # every flag pixel must reach the stem through the flag
+        reached, todo = set(), [(y, x) for y, x in flag if x == a - 1]
+        while todo:
+            q = todo.pop()
+            if q in reached:
+                continue
+            reached.add(q)
+            todo += [(q[0] + dy, q[1] + dx) for dy in (-1, 0, 1) for dx in (-1, 0, 1) if (q[0] + dy, q[1] + dx) in flag]
+        whole = reached == flag
+    if whole:
+        return rows
+    t = max(1, min(d + 1, int(len(flag) / fw + 0.5)))
+    ink = {(y, x) for y in range(h) for x in range(a, b + 1)}
+    for j in range(1, fw + 1):
+        r = int(j * (d - t + 1) / fw + 0.5)
+        ink |= {(r + k, a - j) for k in range(t)}
+    return [''.join('#' if (y, x) in ink else '.' for x in range(w)) for y in range(h)]
+
+
+def render_font(path, grid, smear, stem, tally=None, mirrors=None, asc=None):
     face = freetype.Face(path)
     prop = _XHeightProp(ctypes.cast(face._FT_Face, ctypes.c_void_p).value, 0)
     freetype.raw.FT_Property_Set(freetype.get_handle(), b'autofitter', b'increase-x-height', ctypes.byref(prop))
@@ -735,7 +980,8 @@ def render_font(path, grid, smear, stem, tally=None):
                     if 0 <= yy < len(rows) and 0 <= xx < len(rows[0]):
                         cover[yy][xx] = v / 255.0
             name = names.get(cp, '')
-            lr, tb = name in SYM_LR, name in SYM_TB
+            lr = name in SYM_LR and (mirrors is None or cp in mirrors[0])
+            tb = name in SYM_TB and (mirrors is None or cp in mirrors[1])
             orbit = None
             if lr or tb:
                 orig = cover
@@ -756,12 +1002,31 @@ def render_font(path, grid, smear, stem, tally=None):
                 adv += grown
                 if tally is not None:
                     tally[status] += 1
+            # A source whose ascender is under a row over its capitals (the
+            # 'ascender' setting) has it placed a row over them by the warp.
+            # Where the hinter then rounds both onto the cap row, which makes
+            # l the drawing of I, the stem is drawn up to the ascender row.
+            if asc is not None and name in ASCENDERS and top < asc:
+                rows, top = [rows[0]] * (asc - top) + rows, asc
+            if name == 'one':
+                rows = flag_of_one(rows)
+            if name == 'G':
+                rows = bar_of_G(rows, grid)
             if lr:
                 left = center_in_advance(rows, left, adv)
         if smear and rows:
             rows = [''.join('#' if any(line[i - k] == '#' for k in range(0, smear + 1) if 0 <= i - k < len(line)) else '.'
                             for i in range(len(line) + smear)) for line in rows]
-        out[cp] = (rows, left, top, adv + smear)
+        adv += smear
+        # A letter or digit keeps SRC['gap'] clear columns at its right, so two
+        # of them set side by side never touch: the hinter rounds a narrow
+        # glyph's advance down to its ink at some sizes.
+        if rows and SRC['gap'] and chr(cp).isalnum():
+            inked = [x for x in range(len(rows[0])) if any(r[x] == '#' for r in rows)]
+            if inked:
+                left = max(left, -inked[0])
+                adv = max(adv, left + inked[-1] + 1 + SRC['gap'])
+        out[cp] = (rows, left, top, adv)
     return out
 
 
@@ -1129,7 +1394,7 @@ def derive(rendered, path, grid, ovs, room):
 def write(path, grid, weight, note, m, ascent, descent, above, rendered):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, 'w') as fh:
-        fh.write(f'# Integer Sans, {grid}-row grid, {weight}. Generated from Inter 4.1 by scripts/import-inter.py\n'
+        fh.write(f"# {SRC['family']}, {grid}-row grid, {weight}. Generated from {SRC['label']} by scripts/import-source.py\n"
                  f'# ({note}). Do not edit: put hand fixes in {weight}.overrides.txt.\n'
                  f'# grid: {grid}\n# ascent: {ascent}\n# descent: {descent}\n# above: {above}\n# cap: {m["cap"]}\n# xheight: {m["x"]}\n\n')
         for cp in charset:
@@ -1159,22 +1424,22 @@ def write(path, grid, weight, note, m, ascent, descent, above, rendered):
 tmp = tempfile.mkdtemp()
 started = time.time()
 for grid in grids:
-    opsz = min(32, max(14, grid))
+    opsz = min(SRC['opsz'][1], max(SRC['opsz'][0], grid))
     d = measure(opsz)
     m = grid_metrics(grid, d)
     pts = warp_map(grid, m, d)
     unit = UPM / grid
-    s_reg = max(1, round(ratio['regular'] * grid))
-    targets = {'light': max(1, round(ratio['light'] * grid)), 'regular': s_reg,
-               'bold': max(s_reg + 1, round(ratio['bold'] * grid))}
-    rendered, notes, derived, paths, redrawn = {}, {}, {}, {}, {}
+    targets = stem_targets(grid)
+    rendered, notes, derived, paths, redrawn, unmirrored = {}, {}, {}, {}, {}, {}
     for weight in weights:
         px = targets[weight]
         wght = weight_for_stem(px * unit, opsz)
-        smear = max(0, px - round(stem_of(instance(opsz, 900)) / unit)) if wght == 900.0 else 0
+        smear = max(0, px - round(stem_of(instance(opsz, WMAX)) / unit)) if wght == WMAX else 0
         font = instance(opsz, wght)
+        path = os.path.join(tmp, f'{opt.source}-{grid}-{weight}.ttf')
+        font.save(path)
+        mirrors = None if opt.no_guard else symmetric(path, stem_of(font))        # read before the warp: the source's own shapes
         warp_font(font, pts)
-        path = os.path.join(tmp, f'inter-{grid}-{weight}.ttf')
         font.save(path)
         # The bar the hinter gives the source's own outline, then the
         # instance's. Only an instance whose bar differs from the source's
@@ -1191,7 +1456,12 @@ for grid in grids:
             if bar_thickness(bitmap_rows_of_H(path, grid)) == want:
                 break
         redrawn[weight] = collections.Counter()
-        rendered[weight] = render_font(path, grid, smear, stem=px - smear, tally=redrawn[weight])
+        rendered[weight] = render_font(path, grid, smear, stem=px - smear, tally=redrawn[weight], mirrors=mirrors,
+                                        asc=m['asc'] if SRC['ascender'] else None)
+        if mirrors is not None:
+            listed = [cp for cp in charset if names[cp] in SYM_LR or names[cp] in SYM_TB]
+            kept = [chr(cp) for cp in listed if (names[cp] in SYM_LR and cp not in mirrors[0]) or (names[cp] in SYM_TB and cp not in mirrors[1])]
+            unmirrored[weight] = kept
         paths[weight] = path
         notes[weight] = f'opsz {opsz}, wght {wght}, stem {px}px, bar {bar_thickness(bitmap_rows_of_H(path, grid))}px' + (f', smear {smear}' if smear else '')
     # One line box per grid, shared by every weight. The ascent is fixed by
@@ -1212,5 +1482,6 @@ for grid in grids:
         write(os.path.join(opt.out, str(grid), weight + '.txt'), grid, weight, notes[weight], m, ascent, descent, above, rendered[weight])
     print(f'grid {grid:2d}: x {m["x"]} cap {m["cap"]} asc {m["asc"]} desc {m["desc"]} ovs {m["ovs"]} | box {ascent}+{descent}, ink {above} above | '
           + ' | '.join(f'{w} {notes[w]}' + (f', {derived[w]}' if w in derived else '')
-                       + f', redrawn {redrawn[w]["redrawn"]} kept {redrawn[w]["kept"]}' for w in weights), flush=True)
+                       + f', redrawn {redrawn[w]["redrawn"]} kept {redrawn[w]["kept"]}'
+                       + (f', not mirrored {"".join(unmirrored[w])}' if unmirrored.get(w) else '') for w in weights), flush=True)
 print(f'{len(grids)} grids in {time.time() - started:.0f} s')

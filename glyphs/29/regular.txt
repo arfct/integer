@@ -1,4 +1,4 @@
-# Integer Sans, 29-row grid, regular. Generated from Inter 4.1 by scripts/import-inter.py
+# Integer Sans, 29-row grid, regular. Generated from Inter 4.1 by scripts/import-source.py
 # (opsz 29, wght 470.4, stem 3px, bar 2px). Do not edit: put hand fixes in regular.overrides.txt.
 # grid: 29
 # ascent: 29
