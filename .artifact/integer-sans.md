@@ -2,7 +2,7 @@
 title: Integer Sans
 date: 2026-10
 status: wip
-category: system
+category: font
 tags:
   - web
   - design
